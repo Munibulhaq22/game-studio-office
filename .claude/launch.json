@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "office", "runtimeExecutable": "python", "runtimeArgs": ["office/server.py", "4777"], "port": 4777 }
+  ]
+}

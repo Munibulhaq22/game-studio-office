@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Office</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%23b84f35'/><path d='M4 12V5l4-2 4 2v7z' fill='%23fff4e2'/><path d='M7 12V9h2v3z' fill='%23b84f35'/></svg>">
+<link rel="stylesheet" href="office.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<main id="stage" aria-label="3D office">
+  <div id="tags"></div>
+  <div id="hud" role="status"></div>
+  <button id="halt" type="button" hidden>Stop everyone</button>
+  <nav id="rooms" aria-label="Rooms"></nav>
+  <p id="note" role="status">Opening the office…</p>
+</main>
+<aside>
+  <header>
+    <div class="top">
+      <h1>The Office</h1>
+      <span><button class="btn" id="sound" aria-pressed="false">Sound off</button> </span>
+    </div>
+    <div class="where">
+      <button id="project" type="button" aria-expanded="false" aria-controls="picker"><span><b></b><small></small></span><i aria-hidden="true">Switch</i></button>
+      <button class="btn" id="new" type="button" title="A fresh start in this project">New chat</button>
+    </div>
+    <nav role="tablist">
+      <button role="tab" id="tab-talk" aria-controls="talk">Talk</button>
+      <button role="tab" id="tab-team" aria-controls="team">Team</button>
+      <button role="tab" id="tab-work" aria-controls="work">Work</button>
+      <button role="tab" id="tab-accounts" aria-controls="accounts">Accounts</button>
+    </nav>
+  </header>
+
+  <div id="picker" hidden>
+    <div class="find"><input type="search" id="find" placeholder="Find a project or chat" aria-label="Find a project or chat" autocomplete="off"><button class="btn" type="button" id="browse">Open a folder</button></div>
+    <div id="places"></div>
+    <details id="others"><summary>Watch my other Claude sessions</summary><div></div></details>
+  </div>
+
+  <section id="talk" role="tabpanel" aria-labelledby="tab-talk">
+    <div id="scroll">
+      <div id="welcome" hidden>
+        <h2>What should the team make?</h2>
+        <p class="soft">Write the goal in your own words. Claude plans it and calls only the people it needs. You can also write to people directly, and send the next task while others are still working.</p>
+        <button class="idea" data-faces="iris,echo" data-media="200">Make a coin, a gem and a heart icon in the same style, and a short pickup sound for each</button>
+        <button class="idea" data-faces="quinn">Test this project like a new player would and list the bugs, worst first</button>
+        <button class="idea" data-faces="remy,nova,milo">Make a small endless runner I can play in the browser, with simple art</button>
+        <button class="idea" data-faces="uma,nova">Design the main menu and shop screens for a racing game</button>
+      </div>
+      <div id="chat" aria-live="polite"></div>
+      <div id="now"></div>
+      <div id="made" hidden></div>
+    </div>
+    <details id="skipped" class="notice" hidden><summary></summary><ul></ul></details>
+    <div id="requests"></div>
+    <div id="connect" class="notice" hidden>
+      <p>Connect Claude once so the team can start working.</p>
+      <button class="btn main" data-login>Connect Claude</button>
+    </div>
+  </section>
+
+  <section id="team" role="tabpanel" aria-labelledby="tab-team" hidden>
+    <div id="overview">
+      <dl>
+        <div><dt>New tokens</dt><dd id="t-new">0</dd></div>
+        <div><dt>Re-read from cache</dt><dd id="t-cached">0</dd></div>
+        <div><dt>Working now</dt><dd id="t-busy">0</dd></div>
+        <div><dt>Useful actions</dt><dd id="t-useful">–</dd></div>
+      </dl>
+      <div id="podium"></div>
+      <div id="list"></div>
+    </div>
+    <div id="detail" hidden>
+      <button class="btn" id="back">Back to team</button>
+      <div class="who"><img id="d-photo" alt="" width="84" height="84"><div><h2 id="d-name"></h2><p class="soft" id="d-role"></p></div></div>
+      <div id="d-screen"><p><b></b><span></span></p><pre></pre><img alt="What is on their screen" hidden></div>
+      <p id="d-now"></p>
+      <button class="btn stop" id="d-stop" hidden>Stop this job</button>
+      <div id="d-chat"></div>
+      <form id="d-praise">
+        <h3>Rewards</h3>
+        <p id="d-stars"></p>
+        <div class="bar"><i></i></div>
+        <input type="text" name="why" maxlength="400" aria-label="What was good, or what should be better" placeholder="What was good, or what should be better?">
+        <div class="row-btns"><button class="btn main" name="good">Well done, +3 stars</button> <button class="btn" type="button" name="better">Could be better</button></div>
+        <p class="soft">They read your words before their next job.</p>
+        <ul id="d-notes"></ul>
+      </form>
+      <h3>How it is going</h3>
+      <p class="grade" id="d-grade"></p>
+      <p class="soft" id="d-why"></p>
+      <dl id="d-stats"></dl>
+      <h3>Latest actions</h3>
+      <ol id="feed"></ol>
+    </div>
+  </section>
+
+  <section id="work" role="tabpanel" aria-labelledby="tab-work" hidden><div id="media-list"></div><div id="changed"></div><div id="projects"></div></section>
+
+  <section id="accounts" role="tabpanel" aria-labelledby="tab-accounts" hidden>
+    <h2>Claude</h2>
+    <p id="c-status"></p>
+    <button class="btn main" id="c-login" data-login>Connect Claude</button>
+    <form id="settings">
+      <h2>Gemini and ElevenLabs</h2>
+      <p class="soft">The team uses these in your own browser, where you are signed in. Passwords never pass through here.</p>
+      <label class="check"><input type="checkbox" name="chrome"><span>Let the team use my browser<small>Works in Brave and Chrome. Needs the Claude extension, and the browser has to stay open.</small></span></label>
+      <div class="row-btns"><a class="btn" href="https://gemini.google.com" target="_blank" rel="noopener">Open Gemini</a> <a class="btn" href="https://elevenlabs.io/app/sign-in" target="_blank" rel="noopener">Open ElevenLabs</a></div>
+      <div class="tip"><b>Does a Save window pop up for every file?</b><p>Turn it off once: copy this address, paste it in your browser, then switch off “Ask where to save each file before downloading”.</p>
+        <button type="button" class="btn copy" data-copy="brave://settings/downloads">Copy for Brave</button> <button type="button" class="btn copy" data-copy="chrome://settings/downloads">Copy for Chrome</button></div>
+      <details><summary>More than one Google account?</summary>
+        <label>Email for Gemini<input type="email" name="gemini" autocomplete="off" placeholder="name@gmail.com"></label>
+        <label>Email for ElevenLabs<input type="email" name="elevenlabs" autocomplete="off" placeholder="name@gmail.com"></label>
+      </details>
+      <h2>Speed</h2>
+      <label class="check"><input type="radio" name="speed" value="quick"><span>Quick<small>Everyone thinks as little as possible. Good for questions and small fixes.</small></span></label>
+      <label class="check"><input type="radio" name="speed" value="normal"><span>Normal<small>The manager hands work out quickly, and the team thinks a fair amount.</small></span></label>
+      <label class="check"><input type="radio" name="speed" value="careful"><span>Careful<small>Slowest and uses the most of your plan. For hard bugs and big changes.</small></span></label>
+      <h2>Permission</h2>
+      <label class="check"><input type="radio" name="mode" value="every"><span>Ask about every change<small>The team asks before each file edit and each command. Safest for a project you care about, with the most questions.</small></span></label>
+      <label class="check"><input type="radio" name="mode" value="ask"><span>Ask before commands<small>The team edits files in the chosen project freely and asks before running commands or using websites.</small></span></label>
+      <label class="check"><input type="radio" name="mode" value="auto"><span>Fewer questions<small>Claude's own safety check decides what is fine and what still needs you.</small></span></label>
+      <label class="check"><input type="radio" name="mode" value="none"><span>No questions<small>The manager makes every choice. Normal work is allowed by Claude's safety check. Anything it finds risky is left out and listed for you, not asked.</small></span></label>
+      <div class="top"><button class="btn main">Save</button><span class="soft" id="saved" role="status"></span></div>
+    </form>
+  </section>
+
+  <div id="desk">
+  <p id="error" class="notice bad" role="alert" hidden></p>
+  <form id="composer">
+    <div id="to"><span>To</span><div id="chips"></div><button type="button" class="btn" id="choose" aria-expanded="false" aria-controls="crew">Choose people</button></div>
+    <div id="crew" hidden></div>
+    <textarea id="text" rows="3" aria-label="Your task" placeholder="Give the team a task"></textarea>
+    <label class="pick" id="media"><span>Images and sounds</span><select id="allow">
+      <option value="">Ask me first</option>
+      <option value="0">Images only, no ElevenLabs credits</option>
+      <option value="200">Yes, up to 200 credits</option>
+      <option value="500">Yes, up to 500 credits</option>
+      <option value="1000">Yes, up to 1,000 credits</option>
+      <option value="3000">Yes, up to 3,000 credits</option>
+    </select></label>
+    <div class="top"><span class="soft" id="hint">Enter to send</span><span><button type="button" class="btn stop" id="stop" hidden>Stop work</button> <button class="btn main" id="send">Give task</button></span></div>
+  </form>
+  </div>
+</aside>
+<script type="module" src="ui.js"></script>
+</body>
+</html>
