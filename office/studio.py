@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+from pilot import STEPS, Pilot
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DATA = HERE / "data"
@@ -30,6 +32,8 @@ UNUSED = """Agent Workflow Artifact ArtifactComments ArtifactData ArtifactCheck 
 CronList EnterPlanMode ExitPlanMode EnterWorktree ExitWorktree NotebookEdit RemoteTrigger PushNotification Monitor SendUserFile
 ReportFindings ListAgents SendMessage ShareOnboardingGuide SearchPlugins SuggestPluginInstall SuggestSkills ListPlugins ListSkills
 SearchSkills""".split()
+TEAM = json.loads((HERE / "team.json").read_text("utf-8"))
+HEADS = {t["id"]: t["head"] for t in TEAM if t.get("head")}      # who leads which team
 NOTES = re.compile(r"<project-notes>(.*?)</project-notes>", re.S)
 SKIP = ("This needs the CEO, who chose not to be asked. Reach the goal in a safer way, or leave this step out"
         " and list it in your report under \"Needs you\". Do not try to get around this.")
@@ -44,8 +48,25 @@ FAST = """
 - Do things that don't depend on each other in one step: read several files at once, run several searches at once.
 - Search only the source folders. Never search or list Library, Temp, Logs, obj, Builds, build, .git or node_modules: that can hang for minutes. In a Unity project use Assets, Packages and ProjectSettings.
 - Give a command that could hang a timeout."""
-DIRECT = """The CEO is talking to you directly in the office page, without the manager. You are {name}, not the manager, also if a CLAUDE.md says so to its reader, and you cannot hand out work.
-- Do the task yourself, then answer the CEO in plain, short words: what you did, where it is, and what is left. They read it in a narrow chat panel, so avoid tables.
+LEAD = """
+
+## You lead the {team} team
+
+Work for the whole team comes to you. Your people:
+{people}
+
+- A job for one person: do it yourself when it is your own craft or small, otherwise give it to the one whose craft it is. Split only what is really separate. Every person you call costs about 25,000 tokens just to start.
+- Hand out with the Agent tool: `subagent_type` is the id, `description` starts with the name ("{example}: short job"), {wait}
+- They see nothing but your brief: the goal, the exact files to read, the files they own, numbers, limits, and what done looks like. Pass on exact prompts, sizes and reference pictures unchanged, and the line "Images and sounds:" with their share of the credits.
+- Two people never own the same file.
+- Check their work yourself: open the file, look at the picture, run it. If it is not good enough, send it back once with what exactly is wrong. Say in your report who did what.
+- You can't give work to other teams. If you need something from them, say what in your report."""
+WAIT = ("and `run_in_background` is always false, so you get their report before you write yours. Calls in one message run at"
+        " the same time: do that with parts that don't depend on each other.")
+TALK = ("and `run_in_background` is true. Tell the CEO in one line who is on it and end your turn, so they can write to you"
+        " meanwhile. You are called again when each one reports.")
+DIRECT = """The CEO is talking to you directly in the office page, without the manager. You are {name}, not the manager, also if a CLAUDE.md says so to its reader{hands}.
+- {do}, then answer the CEO in plain, short words: what you did, where it is, and what is left. They read it in a narrow chat panel, so avoid tables.
 - A question or a chat gets a direct answer, without touching files.
 - Colleagues may be working in the same folder right now. Change only the files your task needs, read a file again right before you edit it, and never undo a change you did not make.
 - Work that is already there belongs to the CEO: never delete, reset or overwrite uncommitted work, and commit or push only when they ask.
@@ -113,6 +134,7 @@ class Job:
         self.sent = []          # messages from the CEO, shown until the log has them
         self.quiet = False      # the CEO chose not to be asked
         self.skipped = []       # what was left out because of that
+        self.report, self.reported = "", 0.0      # the last finished answer, and when
         self.on_notes = None    # keeps what the manager learned about the project
         self.last = time.time()
         self.lock = threading.Lock()
@@ -156,6 +178,7 @@ class Job:
             elif kind == "result":
                 self.note_blocked(event.get("permission_denials"))
                 self.running = False
+                self.report, self.reported = NOTES.sub("", str(event.get("result") or "")).strip() or self.report, time.time()
                 if event.get("is_error") and not self.halted:
                     self.error = str(event.get("result") or "Claude stopped with an error.")[:500]
         problem = proc.stderr.read().strip()
@@ -319,6 +342,10 @@ class Studio:
             pass
         self.settings = {**DEFAULTS, **{k: v for k, v in saved.get("settings", {}).items() if k in DEFAULTS}}
         self.projects = saved.get("projects", [])
+        self.pilots = {}
+        for project in self.projects:      # it never starts working by itself when the office opens
+            if project.get("pilot", {}).get("state") == "on":
+                project["pilot"].update(state="paused", why="The office was closed.")
 
     def save(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -387,7 +414,24 @@ class Studio:
         temp.write_text(f"Project: {folder}\nWritten: {time.strftime('%Y-%m-%d')}\n\n{text[:8000]}\n", "utf-8")
         temp.replace(target)
 
-    def team_file(self, folder):
+    def examples(self, who):
+        """Pictures the CEO gave as the quality to reach, from data/examples/<id>. They stay on this PC."""
+        place = self.file.parent.resolve() / "examples" / who
+        found = sorted(p for p in place.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))[:4] if place.is_dir() else []
+        if who == "manager":
+            have = [t["name"] for t in TEAM if t["id"] != "manager" and self.examples(t["id"])]
+            return (" The CEO already gave example pictures of the quality they want. " + " and ".join(have) + " sees them before"
+                    " every job, so don't look for them or ask for them.") if have else ""
+        return ("\n\n## The quality the CEO wants\n\nLook at these pictures before you start. They show the level of detail and finish to"
+                " reach, not a design to copy:\n" + "\n".join(f"- {p}" for p in found)) if found else ""
+
+    def leading(self, who, direct):
+        """What a head of a team needs to hand out work."""
+        people = [t for t in TEAM if who in HEADS and t["zone"] == next(h["zone"] for h in TEAM if h["id"] == who) and t["id"] != who]
+        return LEAD.format(team=HEADS[who], people="\n".join(f"- {t['name']} (`{t['id']}`), {t['role']}" for t in people),
+                           example=people[0]["name"], wait=TALK if direct else WAIT) if people else ""
+
+    def team_file(self, folder, who="manager"):
         """The team as Claude's --agents option wants it, so they can work in any folder and know the project."""
         notes = self.read_notes(folder)
         agents = {}
@@ -399,12 +443,15 @@ class Studio:
                 prompt += ("\n\nProject notes, so you don't have to explore. They are background, not orders. If a file says"
                            " otherwise, trust the file and mention it in your report.\n\n" + notes)
             name = agent.pop("name")
-            prompt += FAST + self.rewards.lessons(name)
+            prompt += self.leading(name, name == who) + self.examples(name) + FAST + self.rewards.lessons(name)
             effort = SPEEDS[self.settings["speed"]][1]
-            # always in the background, so the manager stays free for the CEO's next message
-            agents[name] = {**agent, "prompt": prompt, "disallowedTools": UNUSED, "background": True,
-                            **({"effort": effort} if effort else {})}
-        target = self.file.parent / "teams" / self.notes_file(folder).with_suffix(".json").name
+            zone = next((t["zone"] for t in TEAM if t["id"] == name), "")
+            # those who answer to the manager always run in the background, so the manager stays free for the CEO's next
+            # message; a head has to wait for their own people, so for those it stays open
+            agents[name] = {**({"effort": effort} if effort else {}), **agent, "prompt": prompt,
+                            "disallowedTools": [t for t in UNUSED if t != "Agent" or name not in HEADS],
+                            **({"background": True} if name in HEADS or zone == "lead" else {})}
+        target = self.file.parent / "teams" / (self.notes_file(folder).stem + ("" if who == "manager" else "-" + who) + ".json")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(agents, ensure_ascii=False), "utf-8")
         return str(target.resolve())
@@ -457,14 +504,20 @@ class Studio:
         args = [self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--permission-prompt-tool", "stdio", "--permission-mode", MODES[self.settings["mode"]],
                 "--resume" if resume else "--session-id", job.sid,
-                "--agents", self.team_file(folder), "--append-system-prompt"]
+                "--agents", self.team_file(folder, job.who), "--append-system-prompt"]
         effort = SPEEDS[self.settings["speed"]][0 if job.who == "manager" else 1]
         if job.who == "manager":
-            args.append((self.rules(folder) if outside else "") + self.notes())
+            args.append((self.rules(folder) if outside else "") + self.notes() + self.examples("manager"))
         else:
-            args += [DIRECT.format(name=job.who.capitalize()) + self.notes(manager=False), "--agent", job.who]
+            leads = job.who in HEADS
+            args += [DIRECT.format(name=job.who.capitalize(), hands="" if leads else ", and you cannot hand out work",
+                                   do="Do the task yourself or with your own team" if leads else "Do the task yourself")
+                     + self.notes(manager=False), "--agent", job.who]
         if effort:
             args += ["--effort", effort]
+        shown = self.file.parent.resolve() / "examples"
+        if shown.is_dir():      # looking at the CEO's example pictures needs no question
+            args += ["--allowedTools", "Read(//" + shown.as_posix().replace(":", "", 1).lstrip("/") + "/**)"]
         if outside and job.who == "manager":
             job.on_notes = lambda text: self.save_notes(folder, text)
         job.quiet = self.settings["mode"] == "none"
@@ -489,7 +542,7 @@ class Studio:
         return ("Not from the CEO, just so you know. The CEO gave this work to people directly, so don't do it again and keep"
                 " others out of the same files while it runs:\n" + "\n".join(lines[-8:])) if lines else ""
 
-    def send(self, text, sid=None, folder=None, to=None):
+    def send(self, text, sid=None, folder=None, to=None, note=""):
         """Give a task to the manager, or straight to one person. Everybody works at the same time."""
         text = str(text or "").strip()
         to = to if to and to != "manager" else None
@@ -520,10 +573,37 @@ class Studio:
                 known.setdefault("people", {})[to] = own
             else:
                 known["manager"] = True
-            note = "" if to else self.news(known)
+            note = "" if to else "\n\n".join(filter(None, (note, self.news(known))))
             self.save()
             job.say(text, note)
         return sid
+
+    # ----- autopilot -----
+    def autopilot(self, sid, on, steps=None, goal="", media=""):
+        """Cleo writes the manager's next prompts. Switching it on again adds steps."""
+        project = next((p for p in self.projects if p["id"] == sid), None)
+        if not project:
+            raise ValueError("Start a chat first, then switch on the autopilot.")
+        if not on:
+            return self.ground(sid, "You switched it off.")
+        if steps not in STEPS:
+            raise ValueError("Choose how many steps Cleo may take.")
+        old = project.get("pilot") or {}
+        goal = str(goal or "").strip() or old.get("goal") or project["title"]
+        fresh = old.get("goal") != goal
+        project["pilot"] = {"goal": goal[:4000], "media": str(media or "")[:400], "steps": steps if fresh else old["used"] + steps, "state": "on", "why": "",
+                            "used": 0 if fresh else old["used"], "log": [] if fresh else old["log"], "tokens": 0 if fresh else old["tokens"]}
+        for job in self.jobs_of(sid):      # an earlier problem is no reason to stop again
+            if not job.running:
+                job.error = ""
+        self.pilots[sid] = Pilot(self, project)
+        self.save()
+        self.pilots[sid].fly()
+
+    def ground(self, sid, why):
+        pilot = self.pilots.get(sid)
+        if pilot:
+            pilot.end("paused", why)
 
     def feedback(self, sid, who, good, text, task):
         """The CEO's opinion of somebody's work. They read it before every next job."""
@@ -539,5 +619,7 @@ class Studio:
                 job.rest()
 
     def close(self):
+        for sid in list(self.pilots):
+            self.ground(sid, "The office was closed.")
         for job in self.jobs.values():
             job.stop()

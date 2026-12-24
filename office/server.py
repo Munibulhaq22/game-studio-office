@@ -18,6 +18,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import parse_qs, quote, urlparse
 
+from pilot import MARK
 from studio import Studio, check_folder, pick_folder
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +32,7 @@ STALE_SECONDS = 15 * 60      # a silent agent is treated as stopped after this
 SESSION_DAYS = 7
 IDLE_GAP = 5 * 60            # a longer silence with nothing running is a break
 MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
-         ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4"}
+         ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".glb": "model/gltf-binary"}
 SKIP = {"node_modules", "Library", "Temp", "Logs", "obj", "build", "__pycache__"}
 LOOKUPS = {"Read", "Grep", "Glob"}
 HAND_IN = "SubagentHandback"     # how an agent delivers its report and ends its job
@@ -463,7 +464,7 @@ def find_work():
 
 
 def find_media(folder, since, seen={}):
-    """Images and sounds that appeared in a project since its task started, newest first."""
+    """Images, sounds and 3D models made in a project since the team first worked there, newest first: (when, name)."""
     at, found = seen.get((folder, since), (0, []))
     if time.time() - at < 8:
         return found
@@ -479,13 +480,13 @@ def find_media(folder, since, seen={}):
                     continue
                 if changed >= since:
                     found.append((changed, path.relative_to(folder).as_posix()))
-    found = [name for _, name in sorted(found, reverse=True)[:24]]
+    found = sorted(found, reverse=True)[:80]
     seen[(folder, since)] = (time.time(), found)
     return found
 
 
 def people_logs(path):
-    """The people the manager called in one conversation: (who, task, log)."""
+    """The people called in one conversation, also by a head: (who, task, log, id of who called them)."""
     for file in sorted((path.parent / path.stem / "subagents").glob("**/agent-*.jsonl")):
         try:
             meta = json.loads(file.with_suffix(".meta.json").read_text("utf-8"))
@@ -498,7 +499,7 @@ def people_logs(path):
         named = re.match(r"\s*(\w+)\s*:\s*(.+)", task)
         if named and named[1].lower() in TEAM_IDS:
             kind, task = named[1].lower(), named[2]
-        yield kind, task, log_for(file)
+        yield kind, task, log_for(file), str(meta.get("parentAgentId") or "")
 
 
 def with_unread(log, job):
@@ -550,24 +551,33 @@ def state(wanted, studio=None):
     if phase == "done":
         doing = ""
 
-    names, groups, logs = {}, {}, [main] if main else []
+    names, groups, logs = {None: "Claude"}, {}, [main] if main else []
     chat = [{**m, "job": sid} for m in with_unread(main, job)]
-    for kind, task, log in people_logs(path) if path else ():
-        names[log.path.stem.removeprefix("agent-")] = kind.capitalize()
-        run_state, run_doing = log.now()
-        ended = job and not (job.alive() and log.path.stem.removeprefix("agent-") in job.tasks) or project and not job
-        if run_state != "done" and (ended or time.time() - log.path.stat().st_mtime > STALE_SECONDS):
-            run_state, run_doing = "stopped", ""
-        groups.setdefault(kind, []).append({"log": log, "state": run_state, "doing": run_doing, "task": task, "key": log.path.stem})
-        logs.append(log)
-    team_busy = any(r["state"] in ("working", "thinking") for g in groups.values() for r in g)
+
+    def add_people(file, job):
+        """Everybody called in one conversation. A head's own people wait with the head, so silence is only checked for them all."""
+        called = [(log.path.stem.removeprefix("agent-"), kind, task, log) for kind, task, log, _ in people_logs(file)]
+        quiet = time.time() - max((log.path.stat().st_mtime for *_, log in called), default=0) > STALE_SECONDS
+        for agent, kind, task, log in called:
+            names[agent] = kind.capitalize()
+            run_state, run_doing = log.now()
+            ended = job and not (job.alive() and agent in job.tasks) or project and not job
+            if run_state != "done" and (ended or quiet):
+                run_state, run_doing = "stopped", ""
+            groups.setdefault(kind, []).append({"log": log, "state": run_state, "doing": run_doing, "task": task, "key": log.path.stem})
+            logs.append(log)
+
+    if path:
+        add_people(path, job)
 
     talks = []      # people the CEO talks to directly: (who, job)
     for who, own in (project or {}).get("people", {}).items():
         talk = studio.jobs.get(own)
         file = next(iter(PROJECTS.glob(f"*/{own}.jsonl")), None)
         log = log_for(file) if file else None
-        busy = bool(talk and talk.running)
+        if file:
+            add_people(file, talk)
+        busy, waits = bool(talk and talk.running), bool(talk and talk.tasks)
         chat += [{**m, "job": own, "who": who if m["who"] == "manager" else "ceo", **({"to": who} if m["who"] == "ceo" else {})}
                  for m in with_unread(log, talk) if m["who"] == "ceo" or not m.get("step")]
         if talk:
@@ -577,22 +587,25 @@ def state(wanted, studio=None):
             run_state, run_doing = ("thinking", "Thinking" if log else "Reading your message") if run_state == "done" else (run_state, run_doing)
         elif run_state != "done":
             run_state, run_doing = "stopped", ""
+        elif waits:
+            run_doing = "Waiting for the team"
         asked = [m["text"] for m in chat if m.get("to") == who]
         groups.setdefault(who, []).append({"log": log or Log(Path(own)), "state": run_state, "doing": run_doing, "direct": True,
-                                           "task": short(asked[-1].split("\n\nImages and sounds:")[0], 70) if asked else "", "key": f"{own}:{log.turns if log else 0}"})
+                                           "task": short(asked[-1].split("\n\nImages and sounds:")[0], 70) if asked else "", "key": f"{own}:{log.turns if log else 0}", "waits": waits})
         if log:
             logs.append(log)
 
     changes = sorted(t for log in logs for t in log.changes)
     for log in logs:
         log.mark_repeats(changes)
-    if phase == "done" and team_busy:
+    team_busy = any(r["state"] in ("working", "thinking") for g in groups.values() for r in g if not r.get("direct"))
+    if phase == "done" and job and job.tasks or phase == "done" and team_busy and not project:
         doing = "Waiting for the team"
-    waiting = [(i, r, names if j is job else {None: who.capitalize()}) for who, j in [("manager", job), *talks] if j for i, r in list(j.pending.items())]
+    waiting = [(i, r, {**names, None: "Claude" if j is job else who.capitalize()}) for who, j in [("manager", job), *talks] if j for i, r in list(j.pending.items())]
     if project:
         for who, runs in groups.items():
             for run in runs:
-                if run["state"] == "done" and who in TEAM_IDS and (run["log"].turns or not run.get("direct")):
+                if run["state"] == "done" and who in TEAM_IDS and (run["log"].turns or not run.get("direct")) and not run.get("waits"):
                     done = run["log"].summary()
                     studio.rewards.finished(who, run["key"], done["failed"] + done["repeated"] <= max(1, done["actions"] / 10))
     people = [merge(dict(TEAM[0]), [{"log": main, "state": phase, "doing": doing, "task": ""}] if main else [])]
@@ -607,13 +620,18 @@ def state(wanted, studio=None):
         dress(person, studio)
         if person["name"] in asking:
             person.update(state="waiting", doing="Needs your answer")
+    pilot = studio.pilots.get(sid) if studio else None
+    if pilot and pilot.thinking:
+        next(p for p in people if p["id"] == "cleo").update(state="thinking", doing="Choosing the next step")
+    chat = [{**m, "who": "cleo", "auto": True, "text": m["text"].removeprefix(MARK)} if m["who"] == "ceo" and m["text"].startswith(MARK) else m for m in chat]
     chat.sort(key=lambda m: m["at"])
     everyone = [(n, j) for n, j in [("", job), *((w.capitalize() + ": ", t) for w, t in talks)] if j]
     return {
         "session": sid, "sessions": listed, "people": people, "chat": chat[-80:], "requests": [request_card(i, r, n) for i, r, n in waiting],
-        "skipped": [request_card("", r, names if j is job else {None: n[:-2]}) for n, j in everyone for r in j.skipped[-20:]],
+        "skipped": [request_card("", r, {**names, None: "Claude" if j is job else n[:-2]}) for n, j in everyone for r in j.skipped[-20:]],
         "error": next((n + j.error for n, j in everyone if j.error), ""),
         "running": any(j.running for _, j in everyone) or team_busy or (not project and phase != "done"),
+        "pilot": {k: v for k, v in project["pilot"].items() if k != "log"} | {"thinking": bool(pilot and pilot.thinking)} if project and project.get("pilot") else None,
         "studio": bool(project), "now": time.time(), "busyJobs": [j.sid for _, j in everyone if j.running or j.tasks],
     }
 
@@ -686,14 +704,17 @@ class Handler(SimpleHTTPRequestHandler):
                 path = Path(name)
                 changed.append(str(path.relative_to(project["folder"])) if path.is_relative_to(project["folder"]) else name)
         place, since = self.media_place(wanted)
-        media = [{"name": name, "kind": MEDIA[Path(name).suffix.lower()].split("/")[0],
-                  "url": f"api/media?session={quote(wanted)}&file={quote(name)}"} for name in (find_media(place, since) if place else [])]
+        media = [{"name": name, "kind": MEDIA[Path(name).suffix.lower()].split("/")[0], "at": at,
+                  "url": f"api/media?session={quote(wanted)}&file={quote(name)}"} for at, name in (find_media(place, since) if place else [])]
         return {"projects": find_work(), "folder": project["folder"] if project else "", "changed": changed, "media": media}
 
     def media_place(self, wanted):
-        """Where a project's images and sounds are, and since when they count as new."""
+        """Where a project's images, sounds and models are, and when the team first worked there."""
         project = next((p for p in self.studio.projects if p["id"] == wanted), None) if self.studio else None
-        return (Path(project.get("folder") or WORK).resolve(), project["at"]) if project else (None, 0)
+        if not project:
+            return None, 0
+        same = lambda p: str(p.get("folder") or "").lower() == str(project.get("folder") or "").lower()
+        return Path(project.get("folder") or WORK).resolve(), min(p["at"] for p in self.studio.projects if same(p))
 
     def show_screen(self, key):
         """The last picture somebody looked at, for the monitor on their desk. For the office page only."""
@@ -753,6 +774,8 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("That request is no longer waiting.")
         elif path == "/api/stop":
             self.stop(body.get("session"), body.get("who"), body.get("job"))
+        elif path == "/api/pilot":
+            studio.autopilot(body.get("session"), body.get("on") is True, body.get("steps"), body.get("goal"), body.get("media"))
         elif path == "/api/feedback":
             studio.feedback(body.get("session"), str(body.get("who")), body.get("good"), body.get("text"), body.get("task"))
         elif path == "/api/open":      # show the project in File Explorer
@@ -769,21 +792,26 @@ class Handler(SimpleHTTPRequestHandler):
     def stop(self, sid, who, own):
         """Stop everyone, one message with all the work it started, or one person."""
         jobs = self.studio.jobs_of(sid)
+        if who in ("manager", "cleo") or not who and own in (None, sid):      # whoever stops the work does not want Cleo to start the next step
+            self.studio.ground(sid, "You pressed stop.")
         if not who:
             for j in jobs:
                 if own in (None, j.sid):
                     j.stop()
             return
         for j in jobs:
+            leads = j.who == who and who != "manager"      # a head the CEO talks to: their people stop with them
             if j.who == who:
                 j.halt()
-        boss = self.studio.jobs.get(sid)
-        if boss and boss.tasks:
+            if not j.tasks:
+                continue
             with LOCK:
-                found = [log.path.stem.removeprefix("agent-") for path in PROJECTS.glob(f"*/{sid}.jsonl") for kind, _, log in people_logs(path)
-                         if who in (kind, "temp-" + kind)]
-            for agent in found:
-                boss.halt_worker(agent)
+                called = [(log.path.stem.removeprefix("agent-"), kind, by) for path in PROJECTS.glob(f"*/{j.sid}.jsonl") for kind, _, log, by in people_logs(path)]
+            hit = [a for a, kind, _ in called if leads or who in (kind, "temp-" + kind)]
+            for agent in hit:      # grows while it runs, so whoever works for a stopped head stops too
+                hit += [a for a, _, by in called if by == agent and a not in hit]
+            for agent in hit:
+                j.halt_worker(agent)
 
     def reply(self, make, *args):
         try:

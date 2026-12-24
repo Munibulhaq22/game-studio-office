@@ -1,10 +1,11 @@
-import itertools, json, sys, tempfile, threading, unittest
+import itertools, json, sys, tempfile, threading, time, unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.argv = sys.argv[:1]  # server.py reads a port from argv
 import server
+import pilot
 import studio
 
 USAGE = {"input_tokens": 10, "output_tokens": 30, "cache_creation_input_tokens": 5,
@@ -324,7 +325,7 @@ class Direct(Base):
         self.assertIn("clean code", team["kai"]["prompt"])
         self.assertIn("test on a phone", team["kai"]["prompt"])
         self.assertNotIn("clean code", team["nova"]["prompt"])
-        self.assertTrue(all(a["background"] for a in team.values()))
+        self.assertEqual({i for i, a in team.items() if a.get("background")}, {"cleo", "max", "sage", *studio.HEADS})
         self.assertEqual(self.studio.rewards.of("kai")["stars"], 3)
 
     def test_a_stopped_worker_does_not_keep_looking_busy(self):
@@ -346,10 +347,141 @@ class Direct(Base):
         s, people = self.look()
         self.assertEqual((people["kai"]["state"], s["running"], s["busyJobs"]), ("stopped", False, []))
 
+    def test_a_head_hands_out_work_and_stops_with_their_people(self):
+        self.agent("h1", {"agentType": "kai", "description": "Kai: shop"}, say("m9", use("c1", "Agent")))
+        self.agent("w1", {"agentType": "nova", "description": "Nova: shop screen", "parentAgentId": "h1"}, say("m8", use("c1")))
+        self.agent("o1", {"agentType": "iris", "description": "Iris: icons"}, say("m7", use("c1")))
+        job = self.studio.jobs["s1"] = studio.Job("s1")
+        job.alive, job.tasks, sent = lambda: True, {"h1", "w1", "o1"}, []
+        job.control = lambda **r: sent.append(r["task_id"])
+        _, people = self.look()
+        self.assertEqual([people[i]["state"] for i in ("kai", "nova", "iris")], ["working"] * 3)
+        handler = server.Handler.__new__(server.Handler)
+        handler.studio = self.studio
+        handler.stop("s1", "kai", None)
+        self.assertEqual(sent, ["h1", "w1"])
+        _, people = self.look()
+        self.assertEqual([people[i]["state"] for i in ("kai", "nova", "iris")], ["stopped", "stopped", "working"])
+
+    def test_people_a_head_called_in_a_direct_talk_are_shown_and_stop_too(self):
+        write(self.kai, say("m2", use("c1", "Agent")), result("c1"), say("m3", {"type": "text", "text": "Nova is on it."}, stop="end_turn"))
+        helper = self.kai.parent / "k1" / "subagents" / "agent-n1.jsonl"
+        write(helper, say("m4", use("c1")))
+        helper.with_suffix(".meta.json").write_text(json.dumps({"agentType": "nova", "description": "Nova: menu"}), "utf-8")
+        talk, sent = studio.Job("k1", "kai"), []
+        self.studio.jobs["k1"], talk.alive, talk.tasks, talk.control = talk, lambda: True, {"n1"}, lambda **r: sent.append(r["task_id"])
+        s, people = self.look()
+        self.assertEqual((people["nova"]["state"], people["kai"]["doing"], s["running"], people["kai"]["rewards"]["stars"]), ("working", "Waiting for the team", True, 0))
+        handler = server.Handler.__new__(server.Handler)
+        handler.studio = self.studio
+        handler.stop("s1", "kai", None)
+        self.assertEqual(sent, ["n1"])
+
+    def test_only_heads_can_hand_out_work_and_only_to_their_own_team(self):
+        team = json.loads(Path(self.studio.team_file(self.studio.root)).read_text("utf-8"))
+        self.assertEqual({i for i, a in team.items() if "Agent" not in a["disallowedTools"]}, set(studio.HEADS))
+        self.assertIn("Otto (`otto`)", team["iris"]["prompt"])
+        self.assertNotIn("Nova (`nova`)", team["iris"]["prompt"])
+        self.assertIn("`run_in_background` is always false", team["iris"]["prompt"])
+        direct = json.loads(Path(self.studio.team_file(self.studio.root, "iris")).read_text("utf-8"))
+        self.assertIn("`run_in_background` is true", direct["iris"]["prompt"])
+        self.assertIn("always false", direct["kai"]["prompt"])
+        self.assertEqual({t["zone"] for t in server.TEAM if t["id"] != "manager"} - {"lead"}, {t["zone"] for t in server.TEAM if t.get("head")})
+
+    def test_quality_examples_reach_only_the_one_they_are_for(self):
+        place = self.studio.file.parent / "examples" / "otto"
+        place.mkdir(parents=True)
+        (place / "car.jpg").write_bytes(b"x")
+        team = json.loads(Path(self.studio.team_file(self.studio.root)).read_text("utf-8"))
+        self.assertIn("car.jpg", team["otto"]["prompt"])
+        self.assertNotIn("car.jpg", team["milo"]["prompt"])
+        self.assertIn("Otto sees them", self.studio.examples("manager"))
+
     def test_only_real_people_can_be_written_to(self):
         for name in ("nobody", "../kai", "Kai/../kai"):
             with self.assertRaises(ValueError):
                 self.studio.send("hi", "s1", None, name)
+
+
+class Autopilot(Base):
+    """Cleo writes the next prompts, but never speaks for the CEO."""
+
+    def setUp(self):
+        super().setUp()
+        self.studio = studio.Studio(exe="claude", data=server.PROJECTS / "data", env={})
+        self.project = {"id": "s1", "title": "Racing", "at": 1, "folder": "", "manager": True}
+        self.studio.projects = [self.project]
+        self.job = self.studio.jobs["s1"] = studio.Job("s1")
+        self.job.last, self.job.report = 0, "The menu works. The jump was not tested."
+        self.told = []
+        self.studio.send = lambda text, sid, note="": self.told.append((text, note))
+        fly, pilot.Pilot.fly = pilot.Pilot.fly, lambda self: None
+        self.addCleanup(setattr, pilot.Pilot, "fly", fly)
+
+    def on(self, choice='{"action":"send","text":"Test the jump","why":"Not tested yet"}', steps=3):
+        self.studio.autopilot("s1", True, steps, "Make a fun racing game")
+        self.pilot = self.studio.pilots["s1"]
+        self.pilot.think = lambda jobs: pilot.read_choice(choice)
+        return self.pilot
+
+    def test_it_gives_the_next_task_and_stops_after_the_last_step(self):
+        self.on()
+        for _ in range(5):
+            self.pilot.on() and self.pilot.tick()
+        self.assertEqual(len(self.told), 3)
+        self.assertTrue(self.told[0][0].startswith(pilot.MARK + "Test the jump"))
+        self.assertIn("not the CEO's approval", self.told[0][1])
+        self.assertEqual(self.project["pilot"]["state"], "done")
+
+    def test_it_waits_for_work_and_for_answers(self):
+        self.on()
+        for change in ({"running": True}, {"tasks": {"a"}}, {"pending": {"r": {}}}, {"last": time.time()}):
+            before = {k: getattr(self.job, k) for k in change}
+            self.job.__dict__.update(change)
+            self.pilot.tick()
+            self.job.__dict__.update(before)
+        self.assertEqual(self.told, [])
+
+    def test_slow_work_is_hurried_twice_at_most(self):
+        self.on()
+        self.job.tasks = {"a"}
+        self.pilot.tick()
+        for _ in range(5):
+            self.pilot.sent = time.time() - 3600
+            self.pilot.tick()
+        self.assertEqual(len(self.told), 2)
+        self.assertIn("60 minutes", self.told[0][0])
+        self.assertEqual(self.project["pilot"]["used"], 0)
+
+    def test_stop_errors_and_questions_pause_it(self):
+        self.on()
+        self.studio.ground("s1", "You pressed stop.")
+        self.assertEqual((self.project["pilot"]["state"], self.pilot.on()), ("paused", False))
+        self.on()
+        self.job.error = "You've hit your limit"
+        self.pilot.tick()
+        self.assertEqual(self.project["pilot"]["why"], "You've hit your limit")
+        self.on('{"action":"ask","why":"Which store?"}').tick()
+        self.assertEqual((self.job.error, self.project["pilot"]["state"], self.project["pilot"]["why"]), ("", "paused", "Which store?"))
+        self.assertEqual(self.told, [])
+
+    def test_an_answer_that_comes_too_late_is_not_sent(self):
+        self.on()
+        self.pilot.think = lambda jobs: self.job.__dict__.update(running=True) or {"action": "send", "text": "x", "why": ""}
+        self.pilot.tick()
+        self.assertEqual((self.told, self.project["pilot"]["used"]), ([], 0))
+
+    def test_it_is_off_after_a_restart_and_more_steps_add_up(self):
+        self.on().tick()
+        again = studio.Studio(exe="claude", data=server.PROJECTS / "data", env={})
+        self.assertEqual((again.projects[0]["pilot"]["state"], again.pilots), ("paused", {}))
+        self.studio.autopilot("s1", True, 5)
+        self.assertEqual((self.project["pilot"]["steps"], self.project["pilot"]["used"]), (6, 1))
+
+    def test_only_a_usable_answer_counts(self):
+        for bad in ("", "Sure!", "[1]", '{"action":"delete"}', '{"action":"send","text":""}'):
+            self.assertIsNone(pilot.read_choice(bad))
+        self.assertEqual(pilot.read_choice('Here: {"action":"done","why":"ok"}')["why"], "ok")
 
 
 if __name__ == "__main__":

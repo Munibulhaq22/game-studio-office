@@ -4,7 +4,7 @@ import { showPeople, clearPeople, select as lookAt, look, setBoard, photo, onPic
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const BUSY = new Set(['working', 'thinking', 'waiting']);
-const ZONES = [['lead', 'Management'], ['dev', 'Development'], ['qa', 'Testing'], ['design', 'Game design'], ['art', 'Art'], ['sound', 'Sound'], ['biz', 'Business'], ['temp', 'Helpers']];
+const ZONES = [['lead', 'Management and planning'], ['dev', 'Development'], ['qa', 'Testing'], ['design', 'Game design'], ['art', 'Art'], ['sound', 'Sound'], ['biz', 'Business'], ['temp', 'Helpers']];
 let data = null, chosen = null, session = localStorage.getItem('last') ?? '', soundOn = localStorage.getItem('sound') === 'on', tab = 'talk';
 
 // ---------- sounds ----------
@@ -66,13 +66,14 @@ function bubble(m) {
     const [task, allow] = m.text.split('\n\nImages and sounds: '), e = el('div', { className: 'msg ceo' }), reader = named(m.to ?? 'manager'), busy = data.busyJobs?.includes(m.job);
     if (m.to) e.append(el('small', { className: 'to', textContent: 'To ' + reader.name }));
     e.append(task, ...(allow ? [el('small', { textContent: 'Images and sounds: ' + allow })] : []), ...(m.waiting && busy ? [el('small', { className: 'unread', textContent: `${reader.name} reads this after the current step` })] : []));
-    if (busy && !data.chat.some(o => o.who === 'ceo' && o.job === m.job && o.at > m.at)) {
+    if (busy && !data.chat.some(o => (o.who === 'ceo' || o.auto) && o.job === m.job && o.at > m.at)) {
       const back = () => { if (!$('text').value.trim()) { $('text').value = task; to = m.to ? [m.to] : []; drawTo(); $('text').focus(); } };
       e.append(el('span', { className: 'undo' }, el('button', { type: 'button', textContent: 'Stop', onclick: ev => halt(ev.currentTarget, { job: m.job }) }), el('button', { type: 'button', textContent: 'Stop and edit', onclick: ev => { back(); halt(ev.currentTarget, { job: m.job }); } })));
     }
     return e;
   }
   const p = named(m.who), words = el('div', { innerHTML: format(m.text) });
+  if (m.auto) return el('div', { className: 'msg them auto' }, face(p, 34), el('div', {}, el('small', { className: 'to', textContent: 'Cleo to Claude, autopilot' }), el('div', { innerHTML: format(m.text.split('\n\nImages and sounds: ')[0]) })));
   if (p.id !== 'manager') words.prepend(el('button', { className: 'name', type: 'button', textContent: p.name, onclick: () => choose(p.id) }));
   return el('div', { className: 'msg them' }, face(p, 34), words);
 }
@@ -87,7 +88,7 @@ function drawTalk() {
     if (atEnd) box.scrollTop = box.scrollHeight;
   }
   drawNow(running);
-  $('send').textContent = studio && !fresh ? 'Send' : 'Give task';
+  drawPilot();
   const blank = isNew();
   drawTo(blank);
   drawProject();
@@ -106,6 +107,29 @@ function drawTalk() {
   drawRequests();
   drawError();
 }
+/** The autopilot: what Cleo is doing, and the button for the composer. */
+function drawPilot() {
+  const p = data.pilot, on = p?.state === 'on', key = p ? data.session + p.state + p.used + '/' + p.steps : '';
+  $('pilot').hidden = !p || hiddenPilot === key;
+  if (p) {
+    $('pilot').dataset.state = p.state;
+    $('pilot').querySelector('b').textContent = { on: `Autopilot is on, ${p.used} of ${p.steps} tasks given`, paused: 'Autopilot is paused', done: `Autopilot is finished, ${p.used} ${p.used === 1 ? 'task' : 'tasks'} given` }[p.state];
+    $('pilot').querySelector('span').textContent = on ? p.thinking ? 'Cleo is choosing the next task' : p.why || 'Cleo gives the next task when this one is done' : p.why;
+    $('p-go').hidden = on;
+    $('p-go').textContent = p.state === 'done' ? '5 more tasks' : 'Continue';
+    $('p-off').textContent = on ? 'Turn off' : 'Hide';
+    $('p-off').onclick = async () => { if (!on) { hiddenPilot = key; return drawPilot(); } try { await send('pilot', { session: data.session, on: false }); await poll(); } catch (e) { fail(e); } };
+  }
+  $('auto').hidden = on || to.some(id => id !== 'manager') || !data.studio;
+  if ($('auto').hidden) $('after').value = '';
+  $('send').textContent = $('after').value ? 'Start autopilot' : data.studio && data.chat.length ? 'Send' : 'Give task';
+}
+let hiddenPilot = '';
+$('p-go').onclick = async () => {
+  const p = data.pilot, left = p.steps - p.used;
+  try { await send('pilot', { session: data.session, on: true, steps: p.state === 'done' ? 5 : [3, 5, 10, 20].find(n => n >= left) ?? 20, media: p.media }); shownError = ''; await poll(); } catch (e) { fail(e); }
+};
+$('after').onchange = () => data && drawTalk();
 /** Who is busy right now and with what, under the chat. */
 function drawNow(running) {
   const busy = data.people.filter(p => BUSY.has(p.state) && (p.id !== 'manager' || p.state !== 'waiting')), box = $('now'), atEnd = $('scroll').scrollHeight - $('scroll').scrollTop - $('scroll').clientHeight < 80;
@@ -127,7 +151,7 @@ function drawRequests() {
     const card = r.questions ? questionCard(r) : approvalCard(r);
     cards.set(r.id, card);
     $('requests').append(card);
-    if (tab !== 'talk') $('tab-talk').textContent = 'Talk (needs you)';
+    if (tab !== 'talk') { $('tab-talk').dataset.n = '!'; $('tab-talk').title = 'Needs you'; }
   }
 }
 async function answer(card, body) {
@@ -180,7 +204,7 @@ function drawTo(fresh = isNew()) {
     $('chips').dataset.key = key;
     $('chips').replaceChildren(...(to.length ? to : ['manager']).map(id => { const p = named(id); return el('span', { className: 'chip' }, face(p, 24), p.id === 'manager' ? 'Claude, manager' : p.name,
       ...(p.id === 'manager' ? [] : [el('button', { type: 'button', textContent: '×', ariaLabel: `Take ${p.name} off`, onclick: () => { to = to.filter(x => x !== id); drawTo(); } })])); }));
-    if (!$('crew').children.length) $('crew').append(...data.people.filter(p => p.zone !== 'temp' && p.id !== 'manager').map(p => { const b = el('button', { type: 'button', title: p.role, onclick: () => { to = to.includes(p.id) ? to.filter(x => x !== p.id) : [...to, p.id]; drawTo(); } }, face(p, 38), p.name); b.dataset.id = p.id; return b; }));
+    if (!$('crew').children.length) $('crew').append(...data.people.filter(p => p.zone !== 'temp' && p.id !== 'manager').map(p => { const b = el('button', { type: 'button', title: p.head ? `${p.role}, head of ${p.head.toLowerCase()}` : p.role, onclick: () => { to = to.includes(p.id) ? to.filter(x => x !== p.id) : [...to, p.id]; drawTo(); } }, face(p, 38), p.name, ...(p.head ? [el('small', { textContent: 'Head' })] : [])); b.dataset.id = p.id; return b; }));
     for (const b of $('crew').children) b.setAttribute('aria-pressed', to.includes(b.dataset.id));
   }
   const text = $('text').value.trim(), goes = text ? [...new Set(split(text).map(t => t.to))] : to, direct = goes.filter(id => id !== 'manager').map(id => named(id).name);
@@ -192,11 +216,12 @@ $('choose').onclick = () => { const open = $('crew').hidden; $('crew').hidden = 
 
 const made = new Set();      // projects started from this page a moment ago
 let line = Promise.resolve();
-async function deliver(tasks, allow, folder) {
+async function deliver(tasks, allow, folder, steps) {
   const now = session || data.session, old = made.has(now) || data.sessions.some(s => s.id === now && s.studio) ? now : null, known = agreed();
   const loud = tasks.filter(t => ['echo', 'lyra'].includes(t.to)).length;
   const share = t => !(Number(allow) > 0) || t.to === 'manager' || tasks.length === 1 ? allow : !loud ? String(Math.floor(allow / tasks.length)) : ['echo', 'lyra'].includes(t.to) ? String(Math.floor(allow / loud)) : '0';
   const result = await send('task', { session: old, folder, tasks: tasks.map(t => ({ to: t.to, text: share(t) !== (old ? known[keyFor(old, t.to)] ?? '' : '') ? `${t.text}\n\nImages and sounds: ${ALLOW(share(t), t.to)}` : t.text })) });
+  if (steps) await send('pilot', { session: result.session, on: true, steps, goal: tasks.map(t => t.text).join('\n'), media: allow === '' ? '' : ALLOW(allow) });
   if ((session || data.session) === now) { session = result.session; localStorage.setItem('last', session); }
   made.add(result.session);
   const fresh = tasks.map(t => [keyFor(result.session, t.to), share(t)]);
@@ -206,11 +231,19 @@ async function deliver(tasks, allow, folder) {
 $('composer').onsubmit = e => {      // never waits for earlier work: write, send, write the next one
   e.preventDefault();
   const text = $('text').value.trim(), tasks = text && data ? split(text) : [], allow = $('allow').value, folder = place || null;
+  const steps = tasks.every(t => t.to === 'manager') ? Number($('after').value) : 0;
+  if (!tasks.length && steps && !isNew()) {      // Cleo carries on with what this chat was about
+    const asked = data.chat.filter(m => m.who === 'ceo' && !m.to).slice(-3).map(m => m.text.split('\n\nImages and sounds: ')[0]).join('\n');
+    $('after').value = '';
+    send('pilot', { session: data.session, on: true, steps, goal: asked, media: allow === '' ? '' : ALLOW(allow) }).then(() => { shownError = ''; return poll(); }).catch(fail);
+    return;
+  }
   if (!tasks.length) return;
   play('sent');
+  $('after').value = '';
   $('text').value = '';
   drawTo();
-  line = line.then(() => deliver(tasks, allow, folder)).then(async () => {
+  line = line.then(() => deliver(tasks, allow, folder, steps)).then(async () => {
     shownError = '';
     await poll();
     if (tab === 'talk') $('scroll').scrollTop = $('scroll').scrollHeight; else $('d-chat').scrollTop = $('d-chat').scrollHeight;
@@ -365,7 +398,8 @@ function drawTeam() {
     }
     row.classList.toggle('quiet', !p.runs || !p.new && !BUSY.has(p.state));
     row.querySelector('b').textContent = p.name;
-    row.querySelector('.soft').textContent = p.role + (p.rewards?.stars ? `  ★ ${p.rewards.stars}` : '');
+    row.classList.toggle('head', !!p.head);
+    row.querySelector('.soft').textContent = (p.head ? 'Head, ' + p.role.toLowerCase().replace('qa', 'QA') : p.role) + (p.rewards?.stars ? `  ★ ${p.rewards.stars}` : '');
     row.querySelector('.count').textContent = fmt(p.new);
     row.querySelector('i').style.width = p.new / most * 100 + '%';
     row.querySelector('.doing').textContent = status(p);
@@ -378,7 +412,7 @@ function drawTeam() {
   drawPerson(p);
   if ($('d-photo').dataset.id !== p.id) { $('d-photo').dataset.id = p.id; try { $('d-photo').src = photo(p); } catch { /* no picture */ } }
   $('d-name').textContent = p.name;
-  $('d-role').textContent = p.role + (p.model ? `, running ${p.model}` : '');
+  $('d-role').textContent = p.role + (p.head ? `, head of ${p.head.toLowerCase()}` : '') + (p.model ? `, running ${p.model}` : '');
   $('d-now').textContent = (p.task ? p.task + ': ' : '') + status(p);
   setGrade($('d-grade'), p);
   $('d-why').textContent = p.actions ? `${p.failed} of ${p.actions} actions failed and ${p.repeated} repeated an earlier lookup.` : '';
@@ -448,22 +482,68 @@ $('back').onclick = () => choose(null);
 addEventListener('keydown', e => { if (e.key === 'Escape' && chosen) choose(null); });
 
 // ---------- finished work ----------
-const mediaCard = m => el('figure', {}, m.kind === 'image' ? el('a', { href: m.url, target: '_blank', rel: 'noopener' }, el('img', { src: m.url, alt: m.name, loading: 'lazy' })) : el('audio', { src: m.url, controls: true, preload: 'metadata' }), el('figcaption', { textContent: m.name.split('/').pop(), title: m.name }));
-let madeKey = '';
-async function drawMade() {      // images and sounds from this project, right under the report
-  const id = data?.session, { media } = id && data.studio ? await (await fetch('api/work?session=' + encodeURIComponent(id))).json() : { media: [] };
-  if (id !== data?.session) return;
-  const key = JSON.stringify([id, media]);
-  if (key === madeKey) return;
-  madeKey = key;
-  const box = $('scroll'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  $('made').hidden = !media.length;
-  $('made').replaceChildren(el('h3', { textContent: 'Images and sounds made' }), el('div', { className: 'media' }, ...media.slice(0, 8).map(mediaCard)));
-  if (atEnd) { box.scrollTop = box.scrollHeight; setTimeout(() => { box.scrollTop = box.scrollHeight; }, 400); }
+// ---------- images, sounds and 3D models, in their own tab ----------
+const KINDS = { image: ['Images', 'image'], model: ['3D models', '3D model'], audio: ['Sounds', 'sound'] }, held = new Map();
+let gallery = [], galleryOf = '';
+const looked = () => JSON.parse(localStorage.getItem('looked') ?? '{}');
+function mediaCard(m) {
+  const name = m.name.split('/').pop(), title = el('figcaption', { textContent: name, title: m.name });
+  if (m.kind === 'audio') return el('figure', { className: 'wide' }, title, el('audio', { src: m.url, controls: true, preload: 'metadata' }));
+  const pic = el('img', { alt: '', loading: 'lazy' }), open = el('button', { type: 'button', title: m.kind === 'model' ? 'Open and turn it' : 'Open large', ariaLabel: `Open ${name}`, onclick: () => view(m) }, pic);
+  if (m.kind === 'image') pic.src = m.url;
+  else {
+    open.dataset.note = 'Loading…';
+    import('./model.js').then(t => t.picture(m.url)).then(src => { pic.src = src; open.dataset.note = '3D'; }).catch(() => { open.dataset.note = 'No preview'; });
+  }
+  return el('figure', {}, open, title);
 }
+async function drawGallery() {
+  const id = data?.session, { media } = id && data.studio && id !== 'new' ? await (await fetch('api/work?session=' + encodeURIComponent(id))).json() : { media: [] };
+  if (id !== data?.session) return;
+  const where = openFolder().toLowerCase() || 'studio', seen = looked(), top = Math.max(0, ...media.map(m => m.at));
+  if (galleryOf !== id) { galleryOf = id; held.clear(); }
+  if (seen[where] === undefined || tab === 'gallery') { seen[where] = Math.max(top, seen[where] ?? 0, seen[where] === undefined ? Date.now() / 1000 : 0); }
+  const fresh = m => m.at > (looked()[where] ?? Infinity);
+  gallery = media.map(m => ({ ...m, url: `${m.url}&v=${m.at}`, fresh: fresh(m) }));
+  $('tab-gallery').dataset.n = tab === 'gallery' ? '' : gallery.filter(m => m.fresh).length || '';
+  $('g-about').textContent = gallery.length ? `Made by the team in ${nameOf(openFolder())}, newest first.` : 'What the team makes appears here. Ask for an icon, a sound or a 3D model to get started.';
+  for (const [kind, [plural]] of Object.entries(KINDS)) {
+    const mine = gallery.filter(m => m.kind === kind), box = $('g-' + kind).querySelector('.media');
+    $('g-' + kind).hidden = !mine.length;
+    $('g-' + kind).querySelector('h3').textContent = `${plural} (${mine.length})`;
+    const list = mine.map(m => { if (!held.has(m.url)) held.set(m.url, mediaCard(m)); const c = held.get(m.url); if (m.fresh) c.classList.add('fresh'); return c; });
+    if (list.length !== box.children.length || list.some((c, i) => box.children[i] !== c)) {      // keep the cards that stay, so a sound that plays is not cut off
+      for (const c of [...box.children]) if (!list.includes(c)) c.remove();
+      list.forEach((c, i) => { if (box.children[i] !== c) box.insertBefore(c, box.children[i] ?? null); });
+    }
+  }
+  localStorage.setItem('looked', JSON.stringify(seen));
+}
+let shown = null, closeModel = () => {}, wanted = 0;
+function view(m) {
+  const mine = ++wanted;
+  closeModel(); closeModel = () => {};
+  shown = m;
+  $('v-name').textContent = m.name;
+  $('v-about').textContent = '';
+  $('v-box').replaceChildren();
+  if (m.kind === 'image') { const img = el('img', { src: m.url, alt: m.name, onload: () => { if (mine === wanted) $('v-about').textContent = `${img.naturalWidth} × ${img.naturalHeight} pixels`; } }); $('v-box').append(img); }
+  else import('./model.js').then(t => { if (mine === wanted) closeModel = t.turn($('v-box'), m.url, text => { $('v-about').textContent = text; }); }).catch(() => { $('v-about').textContent = 'The 3D view needs an internet connection the first time.'; });
+  if (!$('viewer').open) $('viewer').showModal();
+}
+function step(by) {
+  const all = gallery.filter(m => m.kind !== 'audio').sort((a, b) => (a.kind > b.kind) - (a.kind < b.kind)), at = all.findIndex(m => m.url === shown?.url);
+  if (all.length) view(all[(at + by + all.length) % all.length]);
+}
+$('v-back').onclick = () => step(-1);
+$('v-next').onclick = () => step(1);
+$('v-close').onclick = () => $('viewer').close();
+$('viewer').onclick = e => { if (e.target === $('viewer')) $('viewer').close(); };
+$('viewer').onclose = () => { wanted++; closeModel(); closeModel = () => {}; $('v-box').replaceChildren(); };
+$('viewer').onkeydown = e => { if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); e.stopPropagation(); };
+
 async function drawWork() {
-  const { projects, folder, changed, media } = await (await fetch('api/work?session=' + encodeURIComponent(data?.session ?? ''))).json();
-  $('media-list').replaceChildren(...(media.length ? [el('h2', { textContent: 'Images and sounds' }), el('div', { className: 'media' }, ...media.map(mediaCard))] : []));
+  const { projects, folder, changed } = await (await fetch('api/work?session=' + encodeURIComponent(data?.session ?? ''))).json();
   $('changed').replaceChildren(...(folder ? [el('div', { className: 'project' }, el('h2', { textContent: folder.split(/[\\/]/).pop() }), el('p', { className: 'soft', textContent: folder }),
     el('button', { className: 'btn main', textContent: 'Open folder', onclick: () => send('open', { session: data.session }).catch(fail) }),
     changed.length ? el('ul', {}, ...changed.map(f => el('li', { textContent: f }))) : el('p', { className: 'soft', textContent: 'No files changed yet.' }))] : []));
@@ -506,14 +586,16 @@ document.querySelectorAll('[data-login]').forEach(b => {
 });
 
 // ---------- tabs and updates ----------
+const TABS = ['talk', 'team', 'gallery', 'work', 'accounts'];
 function show(name) {
   tab = name;
-  for (const t of ['talk', 'team', 'work', 'accounts']) { $(t).hidden = t !== name; $('tab-' + t).setAttribute('aria-selected', t === name); }
-  if (name === 'talk') $('tab-talk').textContent = 'Talk';
-  $('desk').hidden = name === 'work' || name === 'accounts';
+  for (const t of TABS) { $(t).hidden = t !== name; $('tab-' + t).setAttribute('aria-selected', t === name); }
+  if (name === 'talk') { $('tab-talk').dataset.n = ''; $('tab-talk').title = ''; }
+  $('desk').hidden = name !== 'talk' && name !== 'team';
   if (name === 'work') drawWork().catch(() => {});
+  if (name === 'gallery') drawGallery().catch(() => {});
 }
-for (const t of ['talk', 'team', 'work', 'accounts']) $('tab-' + t).onclick = () => { if (chosen && t !== 'team') choose(null); show(t); };
+for (const t of TABS) $('tab-' + t).onclick = () => { if (chosen && t !== 'team') choose(null); show(t); };
 show('talk');
 
 /** At most one sound per update, the most important first. */
@@ -540,7 +622,7 @@ async function poll() {
     if (was) announce(was, finished);
     drawTalk(); drawTeam(); drawAccounts(); drawStage(); ideaFaces();
     const which = data.session + data.running;
-    if (which !== wasRunning || data.running && Date.now() - madeAt > 15000) { wasRunning = which; madeAt = Date.now(); drawMade().catch(() => {}); if (tab === 'work') drawWork().catch(() => {}); }
+    if (which !== wasRunning || data.running && Date.now() - madeAt > 15000) { wasRunning = which; madeAt = Date.now(); drawGallery().catch(() => {}); if (tab === 'work') drawWork().catch(() => {}); }
     $('note').textContent = '';
   } catch (e) {
     if (mine === asked) $('note').textContent = e instanceof TypeError ? 'The office is not running. Start it again and this page will reconnect.' : `Could not read the logs. ${e.message}`;

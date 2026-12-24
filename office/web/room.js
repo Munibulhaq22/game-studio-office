@@ -336,8 +336,8 @@ export function buildRoom(scene) {
   four(['finn', 'dara', 'piper', 'lin'], 'biz', HALL);
   desk('echo', -12.7, 8, 'sound', HALL, -1); desk('lyra', -8.9, 8, 'sound', HALL, 1);
   const door = -0.15, inside = (x, z) => [{ x, z }, { x, z: -6.1 }, { x: door, z: -6.1 }, { x: door, z: -HALL }];
-  const max = desk('max', -2.5, -8.9, 'lead', -HALL, -1), boss = desk('manager', 1.9, -9, 'lead', -HALL, 1, 0.7);
-  max.way = inside(-4.1, max.spot.z); boss.way = inside(3.5, boss.spot.z);
+  const max = desk('max', -2.5, -10.3, 'lead', -HALL, -1), cleo = desk('cleo', -2.5, -7.6, 'lead', -HALL, -1), boss = desk('manager', 1.9, -9, 'lead', -HALL, 1, 0.7), otto = desk('otto', -15.2, 0.1, 'art', HALL, 1);
+  max.way = inside(-4.1, max.spot.z); cleo.way = inside(-4.1, cleo.spot.z); otto.way = [{ x: -14.25, z: otto.spot.z }, { x: -14.25, z: HALL }]; boss.way = inside(3.5, boss.spot.z);
   scene.add(solid.mesh());
 
   // ---------- where people relax, and how they walk there without crossing furniture ----------

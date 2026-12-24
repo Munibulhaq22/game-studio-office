@@ -34,6 +34,7 @@
     <nav role="tablist">
       <button role="tab" id="tab-talk" aria-controls="talk">Talk</button>
       <button role="tab" id="tab-team" aria-controls="team">Team</button>
+      <button role="tab" id="tab-gallery" aria-controls="gallery">Media</button>
       <button role="tab" id="tab-work" aria-controls="work">Work</button>
       <button role="tab" id="tab-accounts" aria-controls="accounts">Accounts</button>
     </nav>
@@ -46,6 +47,7 @@
   </div>
 
   <section id="talk" role="tabpanel" aria-labelledby="tab-talk">
+    <div id="pilot" role="status" hidden><div><b></b><span class="soft"></span></div><span class="row-btns"><button class="btn" type="button" id="p-go"></button><button class="btn" type="button" id="p-off">Turn off</button></span></div>
     <div id="scroll">
       <div id="welcome" hidden>
         <h2>What should the team make?</h2>
@@ -57,7 +59,6 @@
       </div>
       <div id="chat" aria-live="polite"></div>
       <div id="now"></div>
-      <div id="made" hidden></div>
     </div>
     <details id="skipped" class="notice" hidden><summary></summary><ul></ul></details>
     <div id="requests"></div>
@@ -103,7 +104,15 @@
     </div>
   </section>
 
-  <section id="work" role="tabpanel" aria-labelledby="tab-work" hidden><div id="media-list"></div><div id="changed"></div><div id="projects"></div></section>
+  <section id="gallery" role="tabpanel" aria-labelledby="tab-gallery" hidden>
+    <h2>Images, sounds and 3D models</h2>
+    <p class="soft" id="g-about"></p>
+    <div id="g-image" hidden><h3></h3><div class="media"></div></div>
+    <div id="g-model" hidden><h3></h3><div class="media"></div></div>
+    <div id="g-audio" hidden><h3></h3><div class="media"></div></div>
+  </section>
+
+  <section id="work" role="tabpanel" aria-labelledby="tab-work" hidden><div id="changed"></div><div id="projects"></div></section>
 
   <section id="accounts" role="tabpanel" aria-labelledby="tab-accounts" hidden>
     <h2>Claude</h2>
@@ -147,10 +156,22 @@
       <option value="1000">Yes, up to 1,000 credits</option>
       <option value="3000">Yes, up to 3,000 credits</option>
     </select></label>
+    <label class="pick" id="auto"><span>When it is done</span><select id="after">
+      <option value="">Wait for me</option>
+      <option value="3">Autopilot: Cleo gives 3 more tasks</option>
+      <option value="5">Autopilot: Cleo gives 5 more tasks</option>
+      <option value="10">Autopilot: Cleo gives 10 more tasks</option>
+      <option value="20">Autopilot: Cleo gives 20 more tasks</option>
+    </select></label>
     <div class="top"><span class="soft" id="hint">Enter to send</span><span><button type="button" class="btn stop" id="stop" hidden>Stop work</button> <button class="btn main" id="send">Give task</button></span></div>
   </form>
   </div>
 </aside>
+<dialog id="viewer" aria-labelledby="v-name">
+  <div class="top"><b id="v-name"></b><span class="row-btns"><button class="btn" type="button" id="v-back" aria-label="Previous">‹</button><button class="btn" type="button" id="v-next" aria-label="Next">›</button><button class="btn" type="button" id="v-close">Close</button></span></div>
+  <div id="v-box"></div>
+  <p class="soft" id="v-about"></p>
+</dialog>
 <script type="module" src="ui.js"></script>
 </body>
 </html>
