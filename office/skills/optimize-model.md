@@ -1,6 +1,15 @@
 # Optimise a model for a game
 
-Goal: the fewest triangles, vertices and draw calls at which a player sees no difference. Work in this order, because the first steps save the most and cost the least looks. Tools are in the same folder as this file.
+Goal: the fewest triangles, vertices and draw calls at which a player sees no difference. Work in this order, because the first steps save the most and cost the least looks. Tools are in the same folder as this file. They need Python and Windows, and the first lines of each say how to use it:
+
+| Tool | Job |
+|---|---|
+| `check_model.py` | counts triangles, vertices and draw calls, and lists the most expensive parts |
+| `simplify.py` | takes out needless rows and slivers within a tolerance in millimetres |
+| `hidden.py` | removes triangles nobody can ever see, with doors and lids open too. Give it the player's eye positions |
+| `preview.py` | pictures from fixed cameras, also as wireframe, for old next to new |
+
+Run `simplify.py` before `hidden.py`. Both write a new file, so the original stays.
 
 ## 1. Measure
 `python check_model.py model.glb --max LIMIT` shows triangles, vertices, draw calls and the most expensive parts. Write the numbers down: they go in the report. Render the original from the check views of step 7 and keep the pictures.
@@ -8,8 +17,8 @@ Goal: the fewest triangles, vertices and draw calls at which a player sees no di
 ## 2. Set the limits
 | Kind | Game version | LOD1 | LOD2 | Draw calls |
 |---|---|---|---|---|
-| Hero vehicle with interior, phone | 100,000 to 120,000 | 40,000 to 45,000 | 12,000 to 15,000 | moving parts + 5 |
-| Vehicle without interior, phone | 25,000 to 40,000 | 10,000 | 3,000 | moving parts + 3 |
+| Hero vehicle with interior, phone | 50,000 to 60,000 | 20,000 | 6,000 | moving parts + 5 |
+| Vehicle without interior, phone | 15,000 to 25,000 | 8,000 | 2,500 | moving parts + 3 |
 | Character, phone | 10,000 to 20,000 | 5,000 | 1,500 | 1 to 3 |
 | Hero prop | 3,000 to 8,000 | 1,500 | 400 | 1 or 2 |
 | Background prop | 100 to 1,500 | a third | - | 1 |
@@ -18,7 +27,7 @@ The brief's own numbers win. Below the limit is better: stop only when the next 
 
 ## 3. Remove what nobody sees
 - Faces inside other parts, undersides that lie on something, backs of trims, inner wheel sides, seat undersides, the engine under a closed cover unless it opens.
-- Test it, don't guess: from many cameras outside, from the seats, and with every door and lid open, note which triangles are ever visible. Delete those that never are. Keep closed parts that throw a shadow on the ground.
+- Test it with `hidden.py`, don't guess: from outside, from the seats, and with every door and lid open. Look low from the front afterwards: vents and grilles need something dark behind them, or light shows through. Keep closed parts that throw a shadow on the ground.
 
 ## 4. Turn small 3D details into something cheaper
 - Printed things (numbers, icons, letters, tyre marks): one small texture on a flat face, never cut out in 3D.
@@ -30,6 +39,7 @@ The brief's own numbers win. Below the limit is better: stop only when the next 
 - Edges: 2 steps on big visible edges, 1 on small ones. Smooth normals do the rest. A flat or evenly curved face needs no rows inside it.
 - Soft things (seats, headrests): 8 to 12 sections, and put the rows where it bends.
 - Rebuild from the script with a lower detail setting per part. `decimate` is for the last 20 percent and for LODs. Decimating a dense model by half makes ragged edges and slivers.
+- Two layers close together (leather on a rim, piping on a seat) cut through each other after simplifying. Make them one surface with different colours in the picture.
 - Mirrored and repeated parts (wheels, doors, bolts) share one mesh where the engine allows it.
 
 ## 6. Fewer draw calls and vertices
