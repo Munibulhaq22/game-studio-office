@@ -33,3 +33,7 @@ Keep the black window open while the team works. Closing it stops the office.
 ## Change the team
 
 Each person is a text file in `.claude/agents`. The manager's rules are in `CLAUDE.md`.
+
+## License
+
+[MIT](LICENSE): use it, change it and share it for free. Keep the license text with it.
