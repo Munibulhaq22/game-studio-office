@@ -438,7 +438,7 @@ class Studio:
         for file in sorted((ROOT / ".claude/agents").glob("*.md")):
             _, head, prompt = file.read_text("utf-8").split("---\n", 2)
             agent = dict(line.split(": ", 1) for line in head.strip().splitlines())
-            prompt = prompt.strip()
+            prompt = prompt.strip().replace("{office}", ROOT.resolve().as_posix())      # skills lie in the studio, the work elsewhere
             if notes:
                 prompt += ("\n\nProject notes, so you don't have to explore. They are background, not orders. If a file says"
                            " otherwise, trust the file and mention it in your report.\n\n" + notes)

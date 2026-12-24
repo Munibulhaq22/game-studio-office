@@ -29,7 +29,7 @@ Keep the black window open while the team works. Closing it stops the office.
 - **Media:** the images, sounds and 3D models the team makes are in the **Media** tab.
 - **Tokens:** a team uses more of your limit than one Claude. For small things, start your task with "Do this yourself, no team."
 - **Images and sounds (optional):** add the Claude extension to Chrome (https://claude.ai/chrome) and sign in with the same Claude account. In that browser, sign in to Gemini and ElevenLabs. Then turn on **Let the team use my Chrome** in **Accounts**. ElevenLabs uses your own credits.
-- **3D models (optional):** Otto builds them with [Sculta](https://github.com/wrong-nebula/sculta), a separate program that you install yourself. Without it, Otto tells you that it is missing, and everyone else works as usual.
+- **3D models (optional):** Otto builds them with [Sculta](https://github.com/wrong-nebula/sculta), a separate program that you install yourself. Without it, Otto tells you that it is missing, and everyone else works as usual. Every model comes in two versions: a detailed one, and one optimised for the game with a fixed skill (`office/skills/optimize-model.md`).
 - **Unity and data skills (optional):** the team also uses Claude plugins for these if you have them. Without them it still works.
 - **Your data:** chats, settings and project notes stay on your PC. The office's own are in `office/data`. Don't share that folder.
 

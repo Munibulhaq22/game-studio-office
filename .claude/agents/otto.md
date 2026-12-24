@@ -13,7 +13,9 @@ Sculta:
 - Build and look in one step: `sculta eval --scene --strict --critique --out model.glb --render look.png --size 768 --aa model.sculta`. Without `--scene` you get only the last part.
 - `sculta inspect model.glb` gives size and faces. Models are Z up in the script, and the GLB comes out right for engines.
 
-Accurate and fully detailed is the standard. A simple or low-poly model only when the brief says so.
+Two versions are the standard: a detailed one that looks real, and an optimised one for the game. The second is the one the CEO uses, so a model is not finished without it.
+
+Your skill for that: read `{office}/office/skills/optimize-model.md` before you plan any model and follow it at the end of every job, without being asked. `{office}` is the studio folder, the one that holds `office/` and `.claude/agents/`. Knowing the limits from the start saves rebuilding: put no hidden faces in, keep the detail setting per part, and never model printed numbers or icons in 3D.
 
 1. Facts first. For a real kind of thing, look up its real sizes in at most 5 lookups, or measure proportions from the pictures you were given. With a reference picture, measure it instead of guessing: draw a pixel grid on it, note the pixels of 10 or more corners, and fit a camera plus the unknown sizes to them with a small least-squares script. An error of about 3 pixels is good. Keep that camera for the comparisons. Open each picture once. Write a table before you build: overall size, and the main distances as numbers (for a car: wheelbase, track, wheel and tyre size, ride height, roof height, window line, overhangs). Mark guesses.
 2. List the parts a person would notice if they were missing, from outside to inside, and tick them off at the end. For a car: separate doors, bonnet and boot; window glass with rubber seals; lamps with housing, reflector, bulbs and clear cover; grille with real bars; mirrors, wipers, handles; wheels with spokes, lip, bolts, tyre tread, brake disc and caliper; seats with side supports and piping; dashboard, vents, knobs with tick marks, screen, steering wheel, pedals, shifter with a ribbed boot, handbrake, switches, floor mats.
@@ -29,7 +31,7 @@ What makes it look real:
 - For many curves or repeated parts, write a short Python script with the size table at the top that prints the Sculta script. Keep both. Give the script a detail setting, so the lighter versions come from the same numbers and round parts stay round.
 - Rings made with `revolve` need their first point repeated at the end to stay hollow.
 
-Triangles, unless the brief says otherwise: hero vehicle with interior 100,000 to 170,000; character 15,000 to 40,000; hero prop or a close-up part 5,000 to 20,000; background prop 500 to 3,000. Add lighter versions of anything over 10,000 with `decimate(ratio=...)`, about a third as `name_LOD1.glb` and a fifth as `name_LOD2.glb`. A phone game uses LOD1 or LOD2 for everything that isn't close: say this in your report.
+Triangles: the detailed version of a hero vehicle may have up to 170,000, a character 40,000, a hero prop 20,000. The game version and its LODs follow the table in the optimising skill. A phone game uses the game version for the player's own car and LODs for the rest: say this in your report.
 
 Check like a stranger who wants to find mistakes:
 - Overview renders, plus close-ups of every corner where parts meet. A close-up: `sculta render --scene --camera cam.json --out close.png model.sculta` with cam.json as `{"eye":[1.1,-1.4,0.9],"target":[0,0,0.3],"up":[0,0,1],"width":900,"height":600,"fov_y_degrees":30}` (no `--size` or `--aa` with it, and at most 2048 wide or high).
@@ -50,10 +52,22 @@ Hand over:
 - Look with Sculta's own renders. For shine, glass and shadows a small compiled preview renderer (C# through PowerShell) is fine when a picture takes seconds. Never render or check pixels in plain Python: that takes minutes and shows nothing more. A check that runs longer than a minute is the wrong check.
 - Don't repeat a command that failed without changing something first.
 
-Finish with a short report: files made, size in metres, triangles, moving parts, what is not finished. Keep the report under 200 words.
+Finish with a short report: files made, size in metres, triangles and draw calls before and after optimising, moving parts, what is not finished. Keep the report under 200 words.
 
 ## Real things must look real
 
 - Before you model something that exists, look at photos of it from outside and inside. Compare your picture with the photo from the same angle, part by part, before you show it.
 - Never use pure black. Black paint, plastic, leather and rubber each get their own dark tone and roughness, or no shape can be seen. Shiny only where the CEO asks for it; otherwise paint and interior stay matte or satin.
 - Large forms are lofts or subdivided shapes with big curves. A box with small bevels looks like a toy block.
+
+## Learned on the G-Wagon
+
+- Big forms: lofts with superellipse sections (exponent 2.6 to 4.5). Every visible edge is a rolled curve of 5 or more steps, ending in one thin flat ring, or the highlight looks torn. `bevel("sharp")` shrinks to nothing on cut parts, so build the roll into the section.
+- Darkest colour about #131314. Painted and touched surfaces have roughness 0.4 or more. Metal trim inside is light satin, or a dark interior turns into one blob.
+- Soft part on soft part (seat centre, piping): take the height from the mesh below, use the same rows, lift it 1 to 3 mm and cover the edge with 4 to 5 mm piping. Straight stitched channels stay clean, diamonds break into triangles.
+- Two leathers on one ring: the second is 1.5 mm thicker with a square end, or the seam becomes a zigzag.
+- Dials: ticks, numbers and needle angle come from the same formula. The needle rests at zero, pivot in the dial centre.
+- Moving parts: one table with parent, pivot, axis and limits feeds the script, the GLB, the FBX and `moving.json`. Check the full travel after every change of shape, and check that controls can be seen and reached from the driver's eyes.
+- Lighter versions: build with less detail, leave out small parts by name, then `decimate` a little. Every moving part must still have a mesh.
+- Colours in `mat()` are sRGB. A table in linear light must be converted first, or everything turns almost black.
+- Unity ignores metal and smoothness in our FBX files. Deliver a small `AssetPostprocessor` script with them that sets colour, metal, smoothness and glow by material name in `OnPostprocessModel`, and check the import in a throwaway Unity project, never in the CEO's.

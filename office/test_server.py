@@ -1,4 +1,4 @@
-import itertools, json, sys, tempfile, threading, time, unittest
+import itertools, json, re, sys, tempfile, threading, time, unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
@@ -254,6 +254,15 @@ class Notes(Base):
     def test_notes_are_hidden_from_the_chat(self):
         write(self.main, say("m1", {"type": "text", "text": "Done.\n<project-notes>\nsecret map\n</project-notes>"}))
         self.assertEqual([m["text"] for m in server.state("")["chat"]], ["Done."])
+
+    def test_skills_are_found_from_any_project(self):
+        used = 0
+        for agent in json.loads(Path(self.studio.team_file(self.folder)).read_text("utf-8")).values():
+            self.assertNotIn("{office}/", agent["prompt"])
+            for path in re.findall(r"`([^`]+/office/skills/[^`]+)`", agent["prompt"]):
+                self.assertTrue(Path(path).is_file(), path)
+                used += 1
+        self.assertGreater(used, 0)
 
     def test_everyone_on_the_team_has_instructions(self):
         self.assertEqual(set(self.team()), {p["id"] for p in server.TEAM[1:]})
